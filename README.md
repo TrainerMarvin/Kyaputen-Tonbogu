@@ -1,6 +1,6 @@
 # Group Judgment Agent
 
-基于 `FastAPI + LangChain` 的群聊争议判定服务。它接收 OneBot v11 群消息事件，缓存最近消息，在收到 `判定 @甲 @乙 [10m]` 之类的命令后，调用兼容 OpenAI 的大模型输出结构化判定结果，并通过 OneBot HTTP API 回发到群里。
+基于 `FastAPI + LangChain` 的群聊争议判定服务。它接收 OneBot v11 群消息事件，缓存最近消息，在收到 `判定 @甲 @乙 [10m]` 之类的命令后，先调用多个模型做初判，再将全部初判交给默认模型汇总，输出总评、每模型短评与评分，并通过 OneBot HTTP API 回发到群里。
 
 ## 功能范围
 
@@ -24,7 +24,8 @@
 | `ONEBOT_ACCESS_TOKEN` | OneBot HTTP API token |
 | `LLM_BASE_URL` | OpenAI 兼容接口地址 |
 | `LLM_API_KEY` | LLM API key |
-| `LLM_MODEL` | 模型名 |
+| `LLM_MODEL` | 默认汇总模型名 |
+| `LLM_REVIEW_MODELS` | 初判模型列表，逗号分隔，例如 `gpt-4o-mini,qwen-plus,deepseek-chat` |
 | `LLM_TIMEOUT` | 模型请求超时秒数，默认 `30` |
 | `DEFAULT_WINDOW_MINUTES` | 命令默认时间窗，默认 `15` |
 | `MAX_WINDOW_MINUTES` | 最大时间窗，默认 `60` |

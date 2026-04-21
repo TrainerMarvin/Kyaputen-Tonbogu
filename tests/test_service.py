@@ -7,7 +7,7 @@ from pathlib import Path
 from judge_agent.cache import MessageCache
 from judge_agent.config import Settings
 from judge_agent.json_logger import DailyJsonLogger
-from judge_agent.models import JudgmentResult
+from judge_agent.models import JudgmentResult, ModelReview
 from judge_agent.onebot import normalize_message_event
 from judge_agent.service import AppServices, EventService
 
@@ -36,6 +36,7 @@ def build_event_service(tmp_path: Path, judger: FakeJudger, sender: FakeSender |
     settings = Settings(
         allowed_operator_ids={9001},
         llm_model="mock-model",
+        llm_review_models=["mock-a", "mock-b"],
         log_dir=str(tmp_path),
     )
     services = AppServices(
@@ -123,6 +124,22 @@ def test_process_event_runs_judger_for_authorized_command(tmp_path: Path) -> Non
         reasons=["乙回应了关键指控", "甲多次打断且先升级语气"],
         evidence_message_ids=[10, 11, 12, 13, 14, 15],
         safety_note="基于当前证据的自动分析，不构成正式仲裁",
+        model_reviews=[
+            ModelReview(
+                model="mock-a",
+                winner="side_b",
+                score_a=35,
+                score_b=65,
+                comment="认为乙回应更完整，但双方语气都有问题",
+            ),
+            ModelReview(
+                model="mock-b",
+                winner="side_b",
+                score_a=25,
+                score_b=75,
+                comment="认为甲更先升级冲突",
+            ),
+        ],
     )
     sender = FakeSender()
     judger = FakeJudger(result)
@@ -156,6 +173,8 @@ def test_process_event_runs_judger_for_authorized_command(tmp_path: Path) -> Non
     assert judger.calls == 1
     assert len(sender.messages) == 1
     assert "乙的论点更站得住脚" in sender.messages[0][1]
+    assert "分模型：" in sender.messages[0][1]
+    assert "mock-a：35/65" in sender.messages[0][1]
 
 
 def test_process_event_rejects_non_admin_non_whitelist_operator(tmp_path: Path) -> None:

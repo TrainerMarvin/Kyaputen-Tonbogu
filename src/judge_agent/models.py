@@ -48,6 +48,20 @@ class EvidenceBundle:
         return [message.message_id for message in [*self.main_messages, *self.auxiliary_messages]]
 
 
+class ModelReview(BaseModel):
+    model: str = Field(min_length=1, max_length=100)
+    winner: Winner
+    score_a: int = Field(ge=0, le=100)
+    score_b: int = Field(ge=0, le=100)
+    comment: str = Field(min_length=1, max_length=80)
+
+    @model_validator(mode="after")
+    def validate_score_sum(self) -> "ModelReview":
+        if self.score_a + self.score_b != 100:
+            raise ValueError("model review scores must sum to 100")
+        return self
+
+
 class JudgmentResult(BaseModel):
     status: JudgmentStatus
     winner: Winner
@@ -58,6 +72,7 @@ class JudgmentResult(BaseModel):
     reasons: list[str] = Field(min_length=0, max_length=3)
     evidence_message_ids: list[int]
     safety_note: str = Field(min_length=1, max_length=60)
+    model_reviews: list[ModelReview] = Field(default_factory=list, max_length=8)
 
     @model_validator(mode="after")
     def validate_fault_ratio_sum(self) -> "JudgmentResult":

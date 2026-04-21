@@ -52,6 +52,7 @@ def build_services(settings: Settings) -> AppServices:
                 base_url=settings.llm_base_url,
                 api_key=settings.llm_api_key,
                 model=settings.llm_model,
+                review_models=settings.llm_review_models,
                 timeout=settings.llm_timeout,
             )
         ),
@@ -104,6 +105,7 @@ class EventService:
                 "window_minutes": command.window_minutes,
                 "selected_message_ids": result.evidence_message_ids,
                 "model_name": self._services.settings.llm_model,
+                "review_models": self._services.settings.llm_review_models,
                 "status": result.status,
                 "latency_ms": round(latency_ms, 2),
             }
@@ -145,6 +147,14 @@ class EventService:
             return header + "结论：本次判定失败，请稍后再试。\n基于当前证据的自动分析，不构成正式仲裁"
 
         reasons = "；".join(result.reasons) if result.reasons else "无"
+        review_lines = []
+        if result.model_reviews:
+            review_lines.append("分模型：")
+            for review in result.model_reviews:
+                review_lines.append(
+                    f"- {review.model}：{review.score_a}/{review.score_b}，{review.comment}"
+                )
+        review_block = "\n".join(review_lines)
         winner_text = {
             "side_a": f"[CQ:at,qq={target_a}] 更占理",
             "side_b": f"[CQ:at,qq={target_b}] 更占理",
@@ -156,5 +166,6 @@ class EventService:
             + f"结论：{winner_text}。{result.summary}\n"
             + f"过错比例：{target_a}={result.fault_ratio_a} / {target_b}={result.fault_ratio_b}\n"
             + f"理由：{reasons}\n"
+            + (f"{review_block}\n" if review_block else "")
             + f"{result.safety_note}"
         )
