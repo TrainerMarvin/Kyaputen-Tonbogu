@@ -49,11 +49,7 @@ def build_services(settings: Settings) -> AppServices:
         ),
         judger=LLMJudge(
             LLMConfig(
-                base_url=settings.llm_base_url,
-                api_key=settings.llm_api_key,
-                model=settings.llm_model,
-                review_models=settings.llm_review_models,
-                timeout=settings.llm_timeout,
+                routing=settings.llm_config,
             )
         ),
         logger=DailyJsonLogger(settings.log_dir),
@@ -104,8 +100,16 @@ class EventService:
                 "target_user_ids": list(command.target_user_ids),
                 "window_minutes": command.window_minutes,
                 "selected_message_ids": result.evidence_message_ids,
-                "model_name": self._services.settings.llm_model,
-                "review_models": self._services.settings.llm_review_models,
+                "aggregator_model": (
+                    f"{self._services.settings.llm_config.default_aggregator.provider}:"
+                    f"{self._services.settings.llm_config.default_aggregator.model}"
+                    if self._services.settings.llm_config.default_aggregator
+                    else ""
+                ),
+                "review_models": [
+                    f"{item.provider}:{item.model}"
+                    for item in self._services.settings.llm_config.review_models
+                ],
                 "status": result.status,
                 "latency_ms": round(latency_ms, 2),
             }

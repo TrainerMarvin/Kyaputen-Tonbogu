@@ -7,6 +7,7 @@ from dataclasses import dataclass
 
 from pydantic import BaseModel, Field, ValidationError, model_validator
 
+from .config import LLMRoutingConfig, ModelTarget, ProviderConfig
 from .models import EvidenceBundle, JudgmentResult, JudgmentStatus, ModelReview, Winner
 
 
@@ -37,11 +38,7 @@ safety_note 必须固定为：基于当前证据的自动分析，不构成正�
 
 @dataclass(slots=True)
 class LLMConfig:
-    base_url: str
-    api_key: str
-    model: str
-    review_models: list[str]
-    timeout: float
+    routing: LLMRoutingConfig
 
 
 class ExpertJudgment(BaseModel):
@@ -80,9 +77,13 @@ class AggregateJudgmentPayload(BaseModel):
 
 @dataclass(slots=True)
 class ExpertCallResult:
-    model: str
+    target: ModelTarget
     judgment: ExpertJudgment | None
     error: str | None = None
+
+    @property
+    def label(self) -> str:
+        return f"{self.target.provider}:{self.target.model}"
 
 
 class LLMJudge:
@@ -91,16 +92,17 @@ class LLMJudge:
 
     async def judge(self, evidence: EvidenceBundle) -> tuple[JudgmentResult, float]:
         started_at = time.perf_counter()
-        review_models = self._config.review_models or ([self._config.model] if self._config.model else [])
-        if not all([self._config.base_url, self._config.api_key, self._config.model]) or not review_models:
+        aggregator = self._config.routing.default_aggregator
+        review_models = self._config.routing.review_models or ([aggregator] if aggregator else [])
+        if aggregator is None or not review_models:
             fallback = _build_model_error_result(
                 evidence=evidence,
-                reason="LLM 配置不完整，无法发起判定",
+                reason="LLM JSON 配置不完整，无法发起判定",
             )
             return fallback, (time.perf_counter() - started_at) * 1000
 
         expert_results = await asyncio.gather(
-            *(self._run_expert_model(model_name, evidence) for model_name in review_models)
+            *(self._run_expert_model(target, evidence) for target in review_models)
         )
         successful_experts = [item for item in expert_results if item.judgment is not None]
         if not successful_experts:
@@ -110,7 +112,7 @@ class LLMJudge:
             )
             return fallback, (time.perf_counter() - started_at) * 1000
 
-        aggregated = await self._aggregate_results(evidence, expert_results)
+        aggregated = await self._aggregate_results(evidence, aggregator, expert_results)
         if aggregated is None:
             fallback = _build_fallback_from_experts(evidence, expert_results)
             return fallback, (time.perf_counter() - started_at) * 1000
@@ -129,31 +131,50 @@ class LLMJudge:
         )
         return result, (time.perf_counter() - started_at) * 1000
 
-    async def _run_expert_model(self, model_name: str, evidence: EvidenceBundle) -> ExpertCallResult:
+    async def _run_expert_model(self, target: ModelTarget, evidence: EvidenceBundle) -> ExpertCallResult:
+        provider = self._resolve_provider(target)
+        if provider is None:
+            return ExpertCallResult(target=target, judgment=None, error="provider_not_found")
+        if target.model not in provider.models:
+            return ExpertCallResult(target=target, judgment=None, error="model_not_allowed")
+        if not provider.api_key or not provider.base_url:
+            return ExpertCallResult(target=target, judgment=None, error="provider_credentials_missing")
+
         last_error = "模型输出异常，无法生成可信结果"
         for _ in range(2):
             try:
                 raw_content = await self._invoke_model(
-                    model_name=model_name,
+                    provider=provider,
+                    model_name=target.model,
                     system_prompt=EXPERT_SYSTEM_PROMPT,
                     user_prompt=_render_expert_prompt(evidence),
                 )
                 data = json.loads(raw_content)
                 judgment = ExpertJudgment.model_validate(data)
-                return ExpertCallResult(model=model_name, judgment=judgment)
+                return ExpertCallResult(target=target, judgment=judgment)
             except (json.JSONDecodeError, ValidationError, ValueError):
                 last_error = "模型输出异常，无法生成可信结果"
             except Exception as exc:  # noqa: BLE001
                 last_error = f"模型调用失败：{exc.__class__.__name__}"
-        return ExpertCallResult(model=model_name, judgment=None, error=last_error)
+        return ExpertCallResult(target=target, judgment=None, error=last_error)
 
     async def _aggregate_results(
-        self, evidence: EvidenceBundle, expert_results: list[ExpertCallResult]
+        self,
+        evidence: EvidenceBundle,
+        aggregator: ModelTarget,
+        expert_results: list[ExpertCallResult],
     ) -> AggregateJudgmentPayload | None:
+        provider = self._resolve_provider(aggregator)
+        if provider is None or aggregator.model not in provider.models:
+            return None
+        if not provider.api_key or not provider.base_url:
+            return None
+
         for _ in range(2):
             try:
                 raw_content = await self._invoke_model(
-                    model_name=self._config.model,
+                    provider=provider,
+                    model_name=aggregator.model,
                     system_prompt=AGGREGATOR_SYSTEM_PROMPT,
                     user_prompt=_render_aggregator_prompt(evidence, expert_results),
                 )
@@ -165,15 +186,24 @@ class LLMJudge:
                 continue
         return None
 
-    async def _invoke_model(self, model_name: str, system_prompt: str, user_prompt: str) -> str:
+    def _resolve_provider(self, target: ModelTarget) -> ProviderConfig | None:
+        return self._config.routing.get_provider(target.provider)
+
+    async def _invoke_model(
+        self,
+        provider: ProviderConfig,
+        model_name: str,
+        system_prompt: str,
+        user_prompt: str,
+    ) -> str:
         from langchain_core.messages import HumanMessage, SystemMessage
         from langchain_openai import ChatOpenAI
 
         model = ChatOpenAI(
-            base_url=self._config.base_url,
-            api_key=self._config.api_key,
+            base_url=provider.base_url,
+            api_key=provider.api_key,
             model=model_name,
-            timeout=self._config.timeout,
+            timeout=provider.timeout,
             temperature=0,
         )
         response = await model.ainvoke(
@@ -223,13 +253,13 @@ def _render_aggregator_prompt(
     ]
     for expert in expert_results:
         if expert.judgment is None:
-            lines.append(f"- model={expert.model} error={expert.error!r}")
+            lines.append(f"- label={expert.label} error={expert.error!r}")
             continue
         lines.append(
             "- "
             + json.dumps(
                 {
-                    "model": expert.model,
+                    "model": expert.label,
                     "status": expert.judgment.status,
                     "winner": expert.judgment.winner,
                     "fault_ratio_a": expert.judgment.fault_ratio_a,
@@ -254,7 +284,7 @@ def _build_fallback_from_experts(
         assert expert.judgment is not None
         reviews.append(
             ModelReview(
-                model=expert.model,
+                model=expert.label,
                 winner=expert.judgment.winner,
                 score_a=expert.judgment.fault_ratio_a,
                 score_b=expert.judgment.fault_ratio_b,

@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from judge_agent.cache import MessageCache
-from judge_agent.config import Settings
+from judge_agent.config import LLMRoutingConfig, ModelTarget, ProviderConfig, Settings
 from judge_agent.json_logger import DailyJsonLogger
 from judge_agent.models import JudgmentResult, ModelReview
 from judge_agent.onebot import normalize_message_event
@@ -35,8 +35,29 @@ class FakeJudger:
 def build_event_service(tmp_path: Path, judger: FakeJudger, sender: FakeSender | None = None) -> EventService:
     settings = Settings(
         allowed_operator_ids={9001},
-        llm_model="mock-model",
-        llm_review_models=["mock-a", "mock-b"],
+        llm_config=LLMRoutingConfig(
+            providers={
+                "mock-provider-a": ProviderConfig(
+                    name="mock-provider-a",
+                    base_url="https://example-a.invalid/v1",
+                    api_key="token-a",
+                    models=["mock-a"],
+                    timeout=30.0,
+                ),
+                "mock-provider-b": ProviderConfig(
+                    name="mock-provider-b",
+                    base_url="https://example-b.invalid/v1",
+                    api_key="token-b",
+                    models=["mock-b", "mock-agg"],
+                    timeout=30.0,
+                ),
+            },
+            default_aggregator=ModelTarget(provider="mock-provider-b", model="mock-agg"),
+            review_models=[
+                ModelTarget(provider="mock-provider-a", model="mock-a"),
+                ModelTarget(provider="mock-provider-b", model="mock-b"),
+            ],
+        ),
         log_dir=str(tmp_path),
     )
     services = AppServices(

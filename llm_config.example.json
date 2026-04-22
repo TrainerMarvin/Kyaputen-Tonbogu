@@ -1,0 +1,32 @@
+{
+  "providers": [
+    {
+      "name": "openai",
+      "base_url": "https://api.openai.com/v1",
+      "api_key_env": "OPENAI_API_KEY",
+      "timeout": 30,
+      "models": ["gpt-4o-mini", "gpt-4.1-mini"]
+    },
+    {
+      "name": "siliconflow",
+      "base_url": "https://api.siliconflow.cn/v1",
+      "api_key_env": "SILICONFLOW_API_KEY",
+      "timeout": 30,
+      "models": ["deepseek-ai/DeepSeek-V3", "Qwen/Qwen2.5-72B-Instruct"]
+    }
+  ],
+  "default_aggregator": {
+    "provider": "openai",
+    "model": "gpt-4o-mini"
+  },
+  "review_models": [
+    {
+      "provider": "openai",
+      "model": "gpt-4.1-mini"
+    },
+    {
+      "provider": "siliconflow",
+      "model": "deepseek-ai/DeepSeek-V3"
+    }
+  ]
+}

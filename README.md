@@ -13,20 +13,17 @@
 
 - Python 3.11+
 - 一个支持 OneBot v11 HTTP 上报和 HTTP API 的外部进程
-- 一个兼容 OpenAI Chat Completions 的模型接口
+- 一个或多个兼容 OpenAI Chat Completions 的模型接口
+- 一个 JSON 路由配置文件，用于定义不同 API 及其对应模型
 
 ## 环境变量
 
 | 变量 | 说明 |
 | --- | --- |
 | `BRIDGE_ACCESS_TOKEN` | 入站事件鉴权 token，放在 `Authorization: Bearer <token>` 或 `X-Bridge-Token` |
-| `ONEBOT_API_BASE_URL` | OneBot HTTP API 根地址，例如 `http://127.0.0.1:5700` |
+| `ONEBOT_API_BASE_URL` | OneBot HTTP API 根地址，例如 `http://127.0.0.1:3000` |
 | `ONEBOT_ACCESS_TOKEN` | OneBot HTTP API token |
-| `LLM_BASE_URL` | OpenAI 兼容接口地址 |
-| `LLM_API_KEY` | LLM API key |
-| `LLM_MODEL` | 默认汇总模型名 |
-| `LLM_REVIEW_MODELS` | 初判模型列表，逗号分隔，例如 `gpt-4o-mini,qwen-plus,deepseek-chat` |
-| `LLM_TIMEOUT` | 模型请求超时秒数，默认 `30` |
+| `LLM_CONFIG_PATH` | LLM JSON 配置文件路径，默认 `llm_config.json` |
 | `DEFAULT_WINDOW_MINUTES` | 命令默认时间窗，默认 `15` |
 | `MAX_WINDOW_MINUTES` | 最大时间窗，默认 `60` |
 | `MESSAGE_CACHE_SIZE` | 每个群缓存消息数，默认 `1000` |
@@ -47,6 +44,52 @@ pip install -e .[dev]
 ```bash
 uvicorn judge_agent.main:app --host 0.0.0.0 --port 8000
 ```
+
+## LLM JSON 配置
+
+`LLM_CONFIG_PATH` 指向一个 JSON 文件。示例见仓库中的 `llm_config.example.json`。
+
+```json
+{
+  "providers": [
+    {
+      "name": "openai",
+      "base_url": "https://api.openai.com/v1",
+      "api_key_env": "OPENAI_API_KEY",
+      "timeout": 30,
+      "models": ["gpt-4o-mini", "gpt-4.1-mini"]
+    },
+    {
+      "name": "siliconflow",
+      "base_url": "https://api.siliconflow.cn/v1",
+      "api_key_env": "SILICONFLOW_API_KEY",
+      "timeout": 30,
+      "models": ["deepseek-ai/DeepSeek-V3", "Qwen/Qwen2.5-72B-Instruct"]
+    }
+  ],
+  "default_aggregator": {
+    "provider": "openai",
+    "model": "gpt-4o-mini"
+  },
+  "review_models": [
+    {
+      "provider": "openai",
+      "model": "gpt-4.1-mini"
+    },
+    {
+      "provider": "siliconflow",
+      "model": "deepseek-ai/DeepSeek-V3"
+    }
+  ]
+}
+```
+
+说明：
+
+- 每个 `provider` 单独配置自己的 `base_url`、`api_key` 或 `api_key_env`、`timeout` 和 `models`
+- `default_aggregator` 指定最终汇总模型
+- `review_models` 指定参与初判的多个模型
+- 建议使用 `api_key_env` 读取环境变量，不直接把密钥写进 JSON
 
 ## OneBot 接入
 
